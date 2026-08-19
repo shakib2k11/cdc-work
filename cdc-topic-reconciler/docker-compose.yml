@@ -1,0 +1,108 @@
+services:
+  init-storage:
+    build: .
+    image: cdc-topic-reconciler:latest
+    user: "${FLINK_CONTAINER_USER:-root}"
+    command:
+      - bash
+      - -c
+      - mkdir -p /checkpoint-data/shared /rocksdb/local && touch /checkpoint-data/.write-test /rocksdb/.write-test
+    volumes:
+      - ./checkpoint-data:/checkpoint-data
+      - ./rocksdb-data:/rocksdb
+    networks:
+      - ibas-stream-network
+    restart: "no"
+
+  jobmanager:
+    build: .
+    image: cdc-topic-reconciler:latest
+    container_name: cdc-topic-reconciler-jobmanager
+    user: "${FLINK_CONTAINER_USER:-root}"
+    cpus: "2"
+    mem_limit: "4g"
+    command:
+      - standalone-job
+      - --job-classname
+      - bd.gov.ibas.cdc.reconcile.ReconcileJob
+      - --config
+      - /opt/flink/conf/reconciler.properties
+    depends_on:
+      init-storage:
+        condition: service_completed_successfully
+    ports:
+      - "8082:8081"
+    environment:
+      TZ: Asia/Dhaka
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 3g
+        parallelism.default: 64
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        state.checkpoints.dir: file:///checkpoint-data
+        execution.checkpointing.interval: 60s
+        env.java.opts.jobmanager: -XX:+UseG1GC
+    volumes:
+      - ./src/main/resources/application.properties:/opt/flink/conf/reconciler.properties:ro
+      - ./checkpoint-data:/checkpoint-data
+    networks:
+      - ibas-stream-network
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: "4G"
+    restart: "no"
+
+  taskmanager:
+    image: cdc-topic-reconciler:latest
+    user: "${FLINK_CONTAINER_USER:-root}"
+    cpus: "16"
+    mem_limit: "24g"
+    depends_on:
+      init-storage:
+        condition: service_completed_successfully
+      jobmanager:
+        condition: service_started
+    command:
+      - taskmanager
+    environment:
+      TZ: Asia/Dhaka
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 16
+        taskmanager.memory.process.size: 20g
+        taskmanager.memory.managed.fraction: 0.4
+        taskmanager.memory.network.min: 1g
+        taskmanager.memory.network.max: 2g
+        parallelism.default: 64
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        state.backend.rocksdb.memory.managed: true
+        state.backend.rocksdb.localdir: /rocksdb
+        state.checkpoints.dir: file:///checkpoint-data
+        env.java.opts.taskmanager: -XX:+UseG1GC -XX:MaxGCPauseMillis=200
+    volumes:
+      - ./checkpoint-data:/checkpoint-data
+      - ./rocksdb-data:/rocksdb
+    networks:
+      - ibas-stream-network
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    deploy:
+      replicas: 4
+      resources:
+        limits:
+          cpus: "16"
+          memory: "24G"
+        reservations:
+          cpus: "8"
+          memory: "16G"
+    restart: unless-stopped
+
+networks:
+  ibas-stream-network:
+    external: true

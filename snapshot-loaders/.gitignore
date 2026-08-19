@@ -1,0 +1,9 @@
+doc-snapshot-data/
+*.db
+*.db-shm
+*.db-wal
+__pycache__/
+*.pyc
+.env
+instantclient-basic-linux*.zip
+*.deb

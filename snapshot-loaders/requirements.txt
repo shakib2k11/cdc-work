@@ -1,0 +1,5 @@
+oracledb==2.3.0
+confluent-kafka[avro]==2.3.0
+fastavro==1.9.4
+PyYAML==6.0.1
+setuptools>=69.0.0

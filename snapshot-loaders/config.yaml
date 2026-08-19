@@ -1,0 +1,132 @@
+# Oracle Debezium backfill snapshot loader config
+# ─────────────────────────────────────────────────────────────────────────────
+# IMPORTANT: set ORACLE_PASSWORD env var instead of putting password here.
+# docker run -e ORACLE_PASSWORD=your_password ...
+
+oracle_home: /opt/oracle/instantclient_21_21
+oracle_host: dbscan.ibas.gov.bd
+oracle_port: 1521
+oracle_service_name: iBAS
+# oracle_sid: IBAS
+oracle_user: IBASCOA2
+oracle_password: "!B@$*&^B3$2024%$F5#_"
+
+# ─── Oracle read tuning ────────────────────────────────────────────────────
+# arraysize: rows fetched per Oracle network round-trip
+# Increase for faster throughput, decrease if running into memory limits.
+# prefetchrows must always be arraysize + 1.
+arraysize: 5000
+prefetchrows: 5001
+
+# ─── Chunking ─────────────────────────────────────────────────────────────
+# Default rows/range width per sub-chunk. A table can override this below.
+# Smaller = more checkpointing granularity. Larger = fewer Oracle queries.
+chunk_size: 500000
+
+# ─── Parallelism ──────────────────────────────────────────────────────────
+# Set to number of Docker CPUs assigned to this container.
+# Rule of thumb: workers = min(CPU_count, 32)
+# Going above ~32 workers often hits Oracle connection limits.
+workers: 32
+
+# ─── Kafka ────────────────────────────────────────────────────────────────
+kafka_bootstrap: "kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092"
+schema_registry_url: "http://schema-registry-cdc:8081"
+
+# Producer tuning — these defaults are aggressive for throughput.
+# Tune down kafka_linger_ms if you need lower latency confirmation.
+kafka_batch_size: 1048576      # 1MB batch
+kafka_linger_ms: 20            # wait up to 20ms to fill batch
+kafka_compression: lz4         # lz4 is fastest; use zstd for better ratio
+kafka_acks: "1"                # '1' = leader ack only (fast). Use 'all' for safety.
+kafka_queue_max_messages: 1000000
+kafka_queue_max_kbytes: 2097152   # 2GB internal producer buffer
+kafka_flush_every: 100000         # flush producer every N rows per worker
+
+# ─── Checkpoint ────────────────────────────────────────────────────────────
+# SQLite file — mount a volume here in Docker so it survives container restart.
+checkpoint_db: /data/snapshot_checkpoint.db
+
+# ─── Tables ────────────────────────────────────────────────────────────────
+# kafka_topic defaults to c1.<schema>.<table>.BACKFILL if omitted.
+# The loader first tries Schema Registry subjects <topic>-key and <topic>-value.
+# If they are unavailable, inline/file schemas below are used and registered.
+# If no exact schema is configured, it generates fallback schemas from Oracle metadata.
+tables:
+  - schema: IBASCOA2
+    table: G_DOCUMENT
+    pk: DOCUMENT_ID
+    chunk_column: DOCUMENT_ID
+    kafka_topic: "c1.IBASCOA2.G_DOCUMENT.BACKFILL"
+    key_subject: G_DOCUMENT.TEMP-key
+    value_subject: G_DOCUMENT.TEMP-value
+    chunk_size: 500000
+    columns:
+      - DOCUMENT_ID
+      - FISCAL_YEAR_ID
+      - DOCUMENT_DATE
+      - SYSTEM_CONTROL_POINT_ID
+      - DOCUMENT_TYPE_DET_ID
+      - DOCUMENT_STATUS_ID
+      - ACCOUNTING_ENTITY_ID
+      - CREATE_USER_ACCOUNT_ID
+      - UPDATE_USER_ACCOUNT_ID
+      - CREATE_DATE
+      - UPDATE_DATE
+      - VERSION_NO
+      - IS_POSTED
+      - FISCAL_PERIOD_ID
+    partitions:
+      DOC_YR29: 29
+      DOC_YR30: 30
+
+  # Add more tables like this:
+  - schema: IBASCOA2
+    table: G_DOCUMENT_LINE
+    pk: DOCUMENT_LINE_ID
+    chunk_column: DOCUMENT_LINE_ID
+    kafka_topic: "c1.IBASCOA2.G_DOCUMENT_LINE.BACKFILL"
+    key_subject: G_DOCUMENT_LINE.TEMP-key
+    value_subject: G_DOCUMENT_LINE.TEMP-value
+    chunk_size: 1000000
+    where: "DOCUMENT_LINE_ID >= 3917443531"
+    columns:
+      - DOCUMENT_LINE_ID
+      - DOCUMENT_ID
+      - GENERAL_LEDGER_ID
+      - CREATE_USER_ACCOUNT_ID
+      - UPDATE_USER_ACCOUNT_ID
+      - VERSION_NO
+      - CREATE_DATE
+      - UPDATE_DATE
+      - IS_CONTRA
+      - AMOUNT_DR
+      - AMOUNT_CR
+    # Optional for partitioned tables only:
+    # partitions:
+    #   BILL_YR29: 29
+    # Optional if you exported exact schemas yourself:
+    # Use schema IDs when the key/value schema already exists in Schema Registry
+    # and the produced payload must carry that exact ID.
+    # key_schema_id: 123
+    # value_schema_id: 124
+    #
+    # Use subjects and inline/file schemas when the subject may not exist yet.
+    # The loader checks the subject first, then registers the configured schema.
+    # key_subject: c1.IBASCOA2.G_DOCUMENT_LINE.BACKFILL-key
+    # value_subject: c1.IBASCOA2.G_DOCUMENT_LINE.BACKFILL-value
+    # key_schema:
+    #   type: record
+    #   name: Key
+    #   namespace: c1.IBASCOA2.G_DOCUMENT_LINE.BACKFILL
+    #   fields:
+    #     - name: DOCUMENT_LINE_ID
+    #       type: long
+    # value_schema:  # paste the full Debezium Envelope schema here
+    #   type: record
+    #   name: Envelope
+    #   namespace: c1.IBASCOA2.G_DOCUMENT_LINE.BACKFILL
+    #   fields:
+    #     ...
+    # key_schema_file: schemas/G_BILL.key.avsc
+    # value_schema_file: schemas/G_BILL.value.avsc

@@ -1,0 +1,39 @@
+services:
+  snapshot-loader:
+    build: .
+    image: snapshot-loader:latest
+    container_name: snapshot-loader
+    user: "app"
+
+    # Pass Oracle password as env var — don't put it in config.yaml
+    environment:
+      TZ: Asia/Dhaka
+      ORACLE_PASSWORD: "!B@$*&^B3$2024%$$F5#_"
+
+    # Mount checkpoint volume — survives container restarts
+    volumes:
+      - ./doc-snapshot-data:/data
+      - ./config.yaml:/app/config.yaml:ro
+
+    # Connect to your existing Kafka network
+    networks:
+      - ibas-stream-network
+
+    # Resource limits — tune to your Docker host
+    # 16 workers * ~200MB Oracle fetch buffer each ≈ 3-4GB RAM needed
+    deploy:
+      resources:
+        limits:
+          cpus: "16"
+          memory: "8G"
+
+    # Don't restart automatically — this is a one-shot job
+    restart: "no"
+
+    # To resume after a crash:
+    # docker run --rm -v snapshot-data:/data snapshot-loader --resume
+    command: ["--config", "config.yaml"]
+
+networks:
+  ibas-stream-network:
+    external: true
