@@ -6,9 +6,11 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 
 public class PassthroughKafkaSerializer implements KafkaRecordSerializationSchema<ReconcileEvent> {
     private final String outputTopic;
+    private final Integer outputPartition;
 
-    public PassthroughKafkaSerializer(String outputTopic) {
+    public PassthroughKafkaSerializer(String outputTopic, Integer outputPartition) {
         this.outputTopic = outputTopic;
+        this.outputPartition = outputPartition;
     }
 
     @Override
@@ -19,7 +21,7 @@ public class PassthroughKafkaSerializer implements KafkaRecordSerializationSchem
         Long outputTimestamp = event.getKafkaTimestamp() >= 0 ? event.getKafkaTimestamp() : timestamp;
         return new ProducerRecord<>(
                 outputTopic,
-                null,
+                outputPartition,
                 outputTimestamp,
                 event.getKeyBytes(),
                 event.getValueBytes());

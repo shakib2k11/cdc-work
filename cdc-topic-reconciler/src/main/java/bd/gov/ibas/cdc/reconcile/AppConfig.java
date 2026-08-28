@@ -88,6 +88,38 @@ public class AppConfig implements Serializable {
         return required("output.topic");
     }
 
+    public Integer outputPartition() {
+        String value = get("output.partition", "");
+        if (value.isBlank() || "null".equalsIgnoreCase(value)) {
+            return null;
+        }
+        return Integer.parseInt(value);
+    }
+
+    public Integer outputTopicPartitions() {
+        String value = get("output.topic.partitions", "");
+        if (value.isBlank() || "null".equalsIgnoreCase(value)) {
+            return null;
+        }
+        int partitions = Integer.parseInt(value);
+        if (partitions <= 0) {
+            throw new IllegalArgumentException("output.topic.partitions must be greater than zero");
+        }
+        return partitions;
+    }
+
+    public short outputTopicReplicationFactor() {
+        short replicationFactor = getShort("output.topic.replication.factor", (short) 3);
+        if (replicationFactor <= 0) {
+            throw new IllegalArgumentException("output.topic.replication.factor must be greater than zero");
+        }
+        return replicationFactor;
+    }
+
+    public Duration outputTopicAdminTimeout() {
+        return Duration.ofMillis(getLong("output.topic.admin.timeout.ms", 30_000L));
+    }
+
     public String groupId() {
         return required("group.id");
     }
@@ -175,6 +207,11 @@ public class AppConfig implements Serializable {
     private long getLong(String key, long fallback) {
         String value = properties.getProperty(key);
         return value == null || value.isBlank() ? fallback : Long.parseLong(value.trim());
+    }
+
+    private short getShort(String key, short fallback) {
+        String value = properties.getProperty(key);
+        return value == null || value.isBlank() ? fallback : Short.parseShort(value.trim());
     }
 
     private boolean getBoolean(String key, boolean fallback) {

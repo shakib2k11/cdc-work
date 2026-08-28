@@ -22,6 +22,7 @@ public final class ReconcileJob {
 
     public static void main(String[] args) throws Exception {
         AppConfig config = AppConfig.load(args);
+        OutputTopicAdmin.ensure(config);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(config.parallelism());
@@ -80,7 +81,7 @@ public final class ReconcileJob {
         var builder = KafkaSink.<ReconcileEvent>builder()
                 .setBootstrapServers(config.kafkaBootstrapServers())
                 .setKafkaProducerConfig(config.sinkProducerProperties())
-                .setRecordSerializer(new PassthroughKafkaSerializer(config.outputTopic()))
+                .setRecordSerializer(new PassthroughKafkaSerializer(config.outputTopic(), config.outputPartition()))
                 .setDeliverGuarantee(config.sinkDeliveryGuarantee());
 
         if (config.sinkDeliveryGuarantee() == DeliveryGuarantee.EXACTLY_ONCE) {

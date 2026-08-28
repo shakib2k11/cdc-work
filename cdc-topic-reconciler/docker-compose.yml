@@ -6,10 +6,11 @@ services:
     command:
       - bash
       - -c
-      - mkdir -p /checkpoint-data/shared /rocksdb/local && touch /checkpoint-data/.write-test /rocksdb/.write-test
+      - >
+        mkdir -p /checkpoint-data/shared &&
+        touch /checkpoint-data/.write-test
     volumes:
       - ./checkpoint-data:/checkpoint-data
-      - ./rocksdb-data:/rocksdb
     networks:
       - ibas-stream-network
     restart: "no"
@@ -19,89 +20,128 @@ services:
     image: cdc-topic-reconciler:latest
     container_name: cdc-topic-reconciler-jobmanager
     user: "${FLINK_CONTAINER_USER:-root}"
+
     cpus: "2"
     mem_limit: "4g"
+
     command:
       - standalone-job
       - --job-classname
       - bd.gov.ibas.cdc.reconcile.ReconcileJob
       - --config
       - /opt/flink/conf/reconciler.properties
+
     depends_on:
       init-storage:
         condition: service_completed_successfully
+
     ports:
       - "8082:8081"
+
     environment:
       TZ: Asia/Dhaka
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
+        jobmanager.rpc.port: 6123
         jobmanager.memory.process.size: 3g
-        parallelism.default: 64
+
+        parallelism.default: 16
+
         state.backend.type: rocksdb
         state.backend.incremental: true
-        state.checkpoints.dir: file:///checkpoint-data
+        state.checkpoints.dir: file:///checkpoint-data/shared
+
         execution.checkpointing.interval: 60s
+
         env.java.opts.jobmanager: -XX:+UseG1GC
+
     volumes:
       - ./src/main/resources/application.properties:/opt/flink/conf/reconciler.properties:ro
       - ./checkpoint-data:/checkpoint-data
+
     networks:
       - ibas-stream-network
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: "4G"
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'echo > /dev/tcp/127.0.0.1/6123'"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
     restart: "no"
 
-  taskmanager:
+  taskmanager1: &taskmanager
     image: cdc-topic-reconciler:latest
+    container_name: cdc-topic-reconciler-taskmanager1
     user: "${FLINK_CONTAINER_USER:-root}"
-    cpus: "16"
-    mem_limit: "24g"
+
+    cpus: "4"
+    mem_limit: "8g"
+
     depends_on:
       init-storage:
         condition: service_completed_successfully
       jobmanager:
-        condition: service_started
+        condition: service_healthy
+
     command:
       - taskmanager
+
     environment:
       TZ: Asia/Dhaka
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
-        taskmanager.numberOfTaskSlots: 16
-        taskmanager.memory.process.size: 20g
+        jobmanager.rpc.port: 6123
+
+        taskmanager.numberOfTaskSlots: 4
+        taskmanager.cpu.cores: 4
+
+        taskmanager.memory.process.size: 6g
         taskmanager.memory.managed.fraction: 0.4
-        taskmanager.memory.network.min: 1g
-        taskmanager.memory.network.max: 2g
-        parallelism.default: 64
+
+        taskmanager.memory.network.min: 512m
+        taskmanager.memory.network.max: 1g
+
+        parallelism.default: 16
+
         state.backend.type: rocksdb
         state.backend.incremental: true
         state.backend.rocksdb.memory.managed: true
-        state.backend.rocksdb.localdir: /rocksdb
-        state.checkpoints.dir: file:///checkpoint-data
+        state.backend.rocksdb.localdir: /tmp/flink-rocksdb
+
+        state.checkpoints.dir: file:///checkpoint-data/shared
+
         env.java.opts.taskmanager: -XX:+UseG1GC -XX:MaxGCPauseMillis=200
+
     volumes:
       - ./checkpoint-data:/checkpoint-data
-      - ./rocksdb-data:/rocksdb
+
     networks:
       - ibas-stream-network
+
     ulimits:
       nofile:
         soft: 65536
         hard: 65536
-    deploy:
-      replicas: 4
-      resources:
-        limits:
-          cpus: "16"
-          memory: "24G"
-        reservations:
-          cpus: "8"
-          memory: "16G"
+
     restart: unless-stopped
+
+  taskmanager2:
+    <<: *taskmanager
+    container_name: cdc-topic-reconciler-taskmanager2
+
+  taskmanager3:
+    <<: *taskmanager
+    container_name: cdc-topic-reconciler-taskmanager3
+
+  taskmanager4:
+    <<: *taskmanager
+    container_name: cdc-topic-reconciler-taskmanager4
 
 networks:
   ibas-stream-network:

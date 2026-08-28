@@ -91,9 +91,28 @@ schema.registry.url=http://schema-registry-cdc:8081
 cdc.topic=G_DOCUMENT.TEMP
 backfill.topic=c1.IBASCOA2.G_DOCUMENT.BACKFILL
 output.topic=c1.IBASCOA2.G_DOCUMENT
+output.partition=
+output.topic.partitions=
+output.topic.replication.factor=3
+output.topic.admin.timeout.ms=30000
 group.id=cdc-topic-reconciler-g-document
 sink.compression.type=lz4
 ```
+
+Leave `output.partition` blank to let Kafka choose the partition from the key.
+Set it to a numeric partition, for example `output.partition=0`, to force all
+output records to that Kafka partition.
+
+Leave `output.topic.partitions` blank to skip topic creation and partition
+validation. Set it to a number, for example `output.topic.partitions=12`, to
+make the job create the output topic if it is missing and verify that an
+existing output topic already has exactly that partition count.
+
+`output.partition` and `output.topic.partitions` are different settings:
+
+- `output.partition=0` means every output record is written to Kafka partition
+  `0`.
+- `output.topic.partitions=12` means the topic must have `12` partitions.
 
 For another table, run another job instance with a different config file,
 `group.id`, input topics, output topic, and checkpoint directory.
