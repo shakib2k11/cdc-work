@@ -61,8 +61,32 @@ public class GeneralLedgerSlimJob {
         """;
 
     public static void main(String[] args) throws Exception {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        StreamExecutionEnvironment env =
+        StreamExecutionEnvironment.getExecutionEnvironment();
+
+        String checkpointDir =
+                System.getenv().getOrDefault(
+                        "CHECKPOINT_DIR",
+                        "file:///opt/flink/checkpoints");
+
+        String savepointDir =
+                System.getenv().getOrDefault(
+                        "SAVEPOINT_DIR",
+                        "file:///opt/flink/savepoints");
+
         env.enableCheckpointing(30_000);
+
+        // THIS IS THE IMPORTANT FIX
+        env.getCheckpointConfig()
+                .setCheckpointStorage(checkpointDir);
+
+        env.getCheckpointConfig()
+                .setMaxConcurrentCheckpoints(1);
+
+        env.getCheckpointConfig()
+                .setMinPauseBetweenCheckpoints(10_000);
+
+        env.setParallelism(4);
 
         KafkaSource<GlChange> source = KafkaSource.<GlChange>builder()
                 .setBootstrapServers(BOOTSTRAP_SERVERS)

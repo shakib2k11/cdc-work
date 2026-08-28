@@ -3,62 +3,98 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+
     container_name: gl-slim-jobmanager
+
     command:
       - standalone-job
       - --job-classname
       - bd.gov.finance.cdc.GeneralLedgerSlimJob
+
     ports:
       - "8081:8081"
+
     environment:
       BOOTSTRAP_SERVERS: kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092
       SCHEMA_REGISTRY_URL: http://schema-registry-cdc:8081
       SOURCE_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER
       TARGET_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
       GROUP_ID: flink-general-ledger-slim
+
+      # FIX: make checkpoint path explicit for the application
+      CHECKPOINT_DIR: file:///opt/flink/checkpoints
+      SAVEPOINT_DIR: file:///opt/flink/savepoints
+
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
         jobmanager.memory.process.size: 1600m
+
         parallelism.default: 4
+
         execution.checkpointing.interval: 30s
         execution.checkpointing.mode: EXACTLY_ONCE
-        state.backend.type: rocksdb
-        state.backend.incremental: true
+
+        # FIX: filesystem checkpoint storage
+        execution.checkpointing.storage: filesystem
         execution.checkpointing.dir: file:///opt/flink/checkpoints
         execution.checkpointing.savepoint-dir: file:///opt/flink/savepoints
+
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+
         restart-strategy.type: fixed-delay
         restart-strategy.fixed-delay.attempts: 10
         restart-strategy.fixed-delay.delay: 10s
+
     volumes:
       - ./flink-checkpoints:/opt/flink/checkpoints
       - ./flink-savepoints:/opt/flink/savepoints
+
     networks:
       - ibas-stream-network
+
     restart: unless-stopped
+
 
   taskmanager:
     build:
       context: .
       dockerfile: Dockerfile
+
     container_name: gl-slim-taskmanager
+
     command: taskmanager
+
     depends_on:
       - jobmanager
+
     environment:
+      CHECKPOINT_DIR: file:///opt/flink/checkpoints
+      SAVEPOINT_DIR: file:///opt/flink/savepoints
+
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
+
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 4096m
+
         state.backend.type: rocksdb
         state.backend.incremental: true
+
+        # FIX: same checkpoint config on TaskManager
+        execution.checkpointing.storage: filesystem
         execution.checkpointing.dir: file:///opt/flink/checkpoints
         execution.checkpointing.savepoint-dir: file:///opt/flink/savepoints
+
     volumes:
       - ./flink-checkpoints:/opt/flink/checkpoints
       - ./flink-savepoints:/opt/flink/savepoints
+
     networks:
       - ibas-stream-network
+
     restart: unless-stopped
+
 
 networks:
   ibas-stream-network:

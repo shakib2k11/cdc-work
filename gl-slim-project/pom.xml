@@ -8,11 +8,12 @@
   <version>1.0.0</version>
 
   <properties>
-    <maven.compiler.source>17</maven.compiler.source>
-    <maven.compiler.target>17</maven.compiler.target>
+    <java.version>17</java.version>
+    <maven.compiler.release>${java.version}</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <flink.version>1.19.3</flink.version>
-    <confluent.version>7.9.1</confluent.version>
+    <flink.version>1.19.1</flink.version>
+    <flink.kafka.connector.version>3.2.0-1.19</flink.kafka.connector.version>
+    <confluent.version>7.6.1</confluent.version>
   </properties>
 
   <repositories>
@@ -40,7 +41,13 @@
     <dependency>
       <groupId>org.apache.flink</groupId>
       <artifactId>flink-connector-kafka</artifactId>
-      <version>3.2.0-1.19</version>
+      <version>${flink.kafka.connector.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.apache.flink</groupId>
+      <artifactId>flink-connector-base</artifactId>
+      <version>${flink.version}</version>
     </dependency>
 
     <dependency>
@@ -52,6 +59,14 @@
 
   <build>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+        <configuration>
+          <release>${maven.compiler.release}</release>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
