@@ -41,7 +41,7 @@ services:
     environment:
       TZ: Asia/Dhaka
       FLINK_PROPERTIES: |
-        jobmanager.rpc.address: jobmanager
+        jobmanager.rpc.address: cdc-topic-reconciler-jobmanager
         jobmanager.rpc.port: 6123
         jobmanager.memory.process.size: 3g
 
@@ -95,7 +95,7 @@ services:
     environment:
       TZ: Asia/Dhaka
       FLINK_PROPERTIES: |
-        jobmanager.rpc.address: jobmanager
+        jobmanager.rpc.address: cdc-topic-reconciler-jobmanager
         jobmanager.rpc.port: 6123
 
         taskmanager.numberOfTaskSlots: 4

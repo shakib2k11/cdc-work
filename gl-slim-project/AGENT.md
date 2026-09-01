@@ -4,6 +4,10 @@ This project is a Flink CDC slimming job for `G_GENERAL_LEDGER`. It consumes the
 full Debezium Avro CDC topic, keeps only meaningful general-ledger key changes,
 and emits a compacted slim topic for downstream jobs.
 
+It also contains a second materialized join job that consumes the slim GL topic
+and `MV_CODING_BLOCK_DM`, then outputs `MV_GL_CODING_BLOCK_DM` keyed by
+`GENERAL_LEDGER_ID`.
+
 ## Goal
 
 ```text
@@ -21,6 +25,16 @@ compare FISCAL_YEAR_ID + CODING_BLOCK_ID
    |
 same -> drop
 changed -> c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+```
+
+Second-stage join:
+
+```text
+c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+c1.IBASCOA2.MV_CODING_BLOCK_DM
+   |
+   v
+c1.IBASCOA2.MV_GL_CODING_BLOCK_DM
 ```
 
 ## Current Behavior
@@ -79,6 +93,13 @@ Runtime configuration is provided through environment variables in
 - `TARGET_TOPIC`
 - `GROUP_ID`
 
+The join job uses:
+
+- `GL_SLIM_TOPIC`
+- `CODING_BLOCK_DIM_TOPIC`
+- `JOIN_TARGET_TOPIC`
+- `JOIN_GROUP_ID`
+
 Keep the job table-specific unless the user explicitly asks for multi-table
 support.
 
@@ -90,6 +111,10 @@ support.
 - Keep change detection limited to `FISCAL_YEAR_ID` and `CODING_BLOCK_ID`.
 - Preserve tombstone behavior for deletes.
 - Keep the target topic compacted.
+- Keep `MV_GL_CODING_BLOCK_DM` keyed by `GENERAL_LEDGER_ID`; do not key it only
+  by `CODING_BLOCK_ID`, because many GL rows can share the same coding block.
+- The join job may fan out many output records when one coding-block dimension
+  row changes.
 - Avoid committing `target/`, checkpoints, savepoints, or generated runtime
   data.
 

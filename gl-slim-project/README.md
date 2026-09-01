@@ -37,6 +37,34 @@ DROP                          v
                     downstream/main Flink job
 ```
 
+## GL Coding Block Dimension Join
+
+The project also includes a second job:
+
+```text
+c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+        |
+        | keyed by GENERAL_LEDGER_ID, then indexed by CODING_BLOCK_ID
+        v
+join with c1.IBASCOA2.MV_CODING_BLOCK_DM
+        |
+        v
+c1.IBASCOA2.MV_GL_CODING_BLOCK_DM
+```
+
+The output topic is keyed by `GENERAL_LEDGER_ID`, so many GL rows can safely
+refer to the same `CODING_BLOCK_ID` without overwriting each other in a
+compacted topic.
+
+The join job keeps:
+
+- `GENERAL_LEDGER_ID -> FISCAL_YEAR_ID, CODING_BLOCK_ID`
+- `CODING_BLOCK_ID -> MV_CODING_BLOCK_DM after-record`
+- `CODING_BLOCK_ID -> referenced GENERAL_LEDGER_ID values`
+
+When a coding block dimension record changes, the job re-emits all known GL
+rows that reference that `CODING_BLOCK_ID`.
+
 ## Behavior
 
 For each `GENERAL_LEDGER_ID`, Flink stores the last emitted:
@@ -158,13 +186,88 @@ TARGET_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
 GROUP_ID: flink-general-ledger-slim
 ```
 
+Runtime defaults also live in:
+
+```text
+src/main/resources/application.properties
+```
+
+Set the output topic names and partition counts there:
+
+```properties
+gl.slim.output.topic=c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+gl.slim.output.topic.partitions=12
+gl.slim.output.topic.replication.factor=3
+
+join.output.topic=c1.IBASCOA2.MV_GL_CODING_BLOCK_DM
+join.output.topic.partitions=12
+join.output.topic.replication.factor=3
+```
+
+If the configured output topic does not exist, the job creates it with the
+configured partition count, replication factor, `cleanup.policy=compact`, and
+`compression.type=producer`. If the topic already exists with a different
+partition count, the job fails fast.
+
+Environment variables still override the file:
+
+```text
+TARGET_TOPIC
+TARGET_TOPIC_PARTITIONS
+JOIN_TARGET_TOPIC
+JOIN_TARGET_TOPIC_PARTITIONS
+```
+
 ## Run
 
 From the project directory:
 
 ```bash
-mkdir -p flink-checkpoints flink-savepoints
+mkdir -p session-checkpoints session-savepoints
 docker compose up -d --build
+```
+
+The default `docker-compose.yml` runs both jobs in one Flink session cluster
+with one JobManager and one TaskManager.
+
+Run the GL + coding block dimension join job:
+
+```bash
+mkdir -p join-checkpoints join-savepoints
+docker compose -f docker-compose.join.yml up -d --build
+```
+
+Join job Flink UI:
+
+```text
+http://<docker-host>:8083
+```
+
+Join job topics can be configured in `docker-compose.join.yml`:
+
+```yaml
+GL_SLIM_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+CODING_BLOCK_DIM_TOPIC: c1.IBASCOA2.MV_CODING_BLOCK_DM
+JOIN_TARGET_TOPIC: c1.IBASCOA2.MV_GL_CODING_BLOCK_DM
+JOIN_GROUP_ID: flink-mv-gl-coding-block-dm
+```
+
+You can also run both jobs through the explicit session compose file:
+
+```bash
+mkdir -p session-checkpoints session-savepoints
+docker compose -f docker-compose.session.yml up -d --build
+```
+
+This starts one JobManager and one TaskManager, then submits both jobs:
+
+- `bd.gov.finance.cdc.GeneralLedgerSlimJob`
+- `bd.gov.finance.cdc.GlCodingBlockDimJoinJob`
+
+Both jobs appear in the same Flink UI:
+
+```text
+http://<docker-host>:8081
 ```
 
 Flink UI:

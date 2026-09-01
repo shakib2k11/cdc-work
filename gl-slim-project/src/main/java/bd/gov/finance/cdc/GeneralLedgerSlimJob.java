@@ -30,12 +30,6 @@ import java.util.Objects;
 
 public class GeneralLedgerSlimJob {
 
-    private static final String BOOTSTRAP_SERVERS = env("BOOTSTRAP_SERVERS", "kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092");
-    private static final String SCHEMA_REGISTRY = env("SCHEMA_REGISTRY_URL", "http://schema-registry-cdc:8081");
-    private static final String SOURCE_TOPIC = env("SOURCE_TOPIC", "c1.IBASCOA2.G_GENERAL_LEDGER");
-    private static final String TARGET_TOPIC = env("TARGET_TOPIC", "c1.IBASCOA2.G_GENERAL_LEDGER.FLINK");
-    private static final String GROUP_ID = env("GROUP_ID", "flink-general-ledger-slim");
-
     private static final String OUTPUT_VALUE_SCHEMA = """
         {
           "type":"record",
@@ -61,20 +55,44 @@ public class GeneralLedgerSlimJob {
         """;
 
     public static void main(String[] args) throws Exception {
+        JobProperties config = JobProperties.load(args);
+        String bootstrapServers = config.get(
+                "kafka.bootstrap.servers",
+                "BOOTSTRAP_SERVERS",
+                "kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092");
+        String schemaRegistry = config.get(
+                "schema.registry.url",
+                "SCHEMA_REGISTRY_URL",
+                "http://schema-registry-cdc:8081");
+        String sourceTopic = config.get(
+                "gl.slim.source.topic",
+                "SOURCE_TOPIC",
+                "c1.IBASCOA2.G_GENERAL_LEDGER");
+        String targetTopic = config.get(
+                "gl.slim.output.topic",
+                "TARGET_TOPIC",
+                "c1.IBASCOA2.G_GENERAL_LEDGER.FLINK");
+        String groupId = config.get(
+                "gl.slim.group.id",
+                "GROUP_ID",
+                "flink-general-ledger-slim");
+
+        KafkaTopicAdmin.ensureTopic(
+                bootstrapServers,
+                targetTopic,
+                config.getOptionalPositiveInt("gl.slim.output.topic.partitions", "TARGET_TOPIC_PARTITIONS"),
+                config.getShort("gl.slim.output.topic.replication.factor", "TARGET_TOPIC_REPLICATION_FACTOR", (short) 3),
+                config.getDurationMillis("output.topic.admin.timeout.ms", "OUTPUT_TOPIC_ADMIN_TIMEOUT_MS", 30_000L));
+
         StreamExecutionEnvironment env =
         StreamExecutionEnvironment.getExecutionEnvironment();
 
-        String checkpointDir =
-                System.getenv().getOrDefault(
-                        "CHECKPOINT_DIR",
-                        "file:///opt/flink/checkpoints");
+        String checkpointDir = config.get(
+                "checkpoint.dir",
+                "CHECKPOINT_DIR",
+                "file:///opt/flink/checkpoints");
 
-        String savepointDir =
-                System.getenv().getOrDefault(
-                        "SAVEPOINT_DIR",
-                        "file:///opt/flink/savepoints");
-
-        env.enableCheckpointing(30_000);
+        env.enableCheckpointing(config.getLong("checkpoint.interval.ms", "CHECKPOINT_INTERVAL_MS", 30_000L));
 
         // THIS IS THE IMPORTANT FIX
         env.getCheckpointConfig()
@@ -84,16 +102,19 @@ public class GeneralLedgerSlimJob {
                 .setMaxConcurrentCheckpoints(1);
 
         env.getCheckpointConfig()
-                .setMinPauseBetweenCheckpoints(10_000);
+                .setMinPauseBetweenCheckpoints(config.getLong(
+                        "min.pause.between.checkpoints.ms",
+                        "MIN_PAUSE_BETWEEN_CHECKPOINTS_MS",
+                        10_000L));
 
-        env.setParallelism(4);
+        env.setParallelism(config.getInt("parallelism", "PARALLELISM", 4));
 
         KafkaSource<GlChange> source = KafkaSource.<GlChange>builder()
-                .setBootstrapServers(BOOTSTRAP_SERVERS)
-                .setTopics(SOURCE_TOPIC)
-                .setGroupId(GROUP_ID)
+                .setBootstrapServers(bootstrapServers)
+                .setTopics(sourceTopic)
+                .setGroupId(groupId)
                 .setStartingOffsets(OffsetsInitializer.earliest())
-                .setDeserializer(new DebeziumGeneralLedgerDeserializer(SCHEMA_REGISTRY))
+                .setDeserializer(new DebeziumGeneralLedgerDeserializer(schemaRegistry))
                 .build();
 
         DataStream<GlChange> changed = env
@@ -103,18 +124,13 @@ public class GeneralLedgerSlimJob {
                 .name("Suppress irrelevant GL updates");
 
         KafkaSink<GlChange> sink = KafkaSink.<GlChange>builder()
-                .setBootstrapServers(BOOTSTRAP_SERVERS)
+                .setBootstrapServers(bootstrapServers)
                 .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE)
-                .setRecordSerializer(new SlimKafkaSerializer(TARGET_TOPIC, SCHEMA_REGISTRY))
+                .setRecordSerializer(new SlimKafkaSerializer(targetTopic, schemaRegistry))
                 .build();
 
         changed.sinkTo(sink).name("G_GENERAL_LEDGER.FLINK");
         env.execute("General Ledger Slim CDC");
-    }
-
-    private static String env(String name, String fallback) {
-        String v = System.getenv(name);
-        return (v == null || v.isBlank()) ? fallback : v;
     }
 
     public record GlChange(long generalLedgerId, Long fiscalYearId, Long codingBlockId, boolean deleted) implements Serializable {}

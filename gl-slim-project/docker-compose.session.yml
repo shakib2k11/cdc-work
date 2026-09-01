@@ -1,0 +1,126 @@
+services:
+  jobmanager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gl-session-jobmanager
+    command: jobmanager
+    ports:
+      - "8081:8081"
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 2048m
+        parallelism.default: 4
+        execution.checkpointing.interval: 30s
+        execution.checkpointing.mode: EXACTLY_ONCE
+        execution.checkpointing.storage: filesystem
+        execution.checkpointing.dir: file:///opt/flink/checkpoints
+        execution.checkpointing.savepoint-dir: file:///opt/flink/savepoints
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 10s
+    volumes:
+      - ./src/main/resources/application.properties:/opt/flink/conf/application.properties:ro
+      - ./session-checkpoints:/opt/flink/checkpoints
+      - ./session-savepoints:/opt/flink/savepoints
+    networks:
+      - ibas-stream-network
+    restart: unless-stopped
+
+  taskmanager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gl-session-taskmanager
+    command: taskmanager
+    depends_on:
+      - jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+        taskmanager.numberOfTaskSlots: 8
+        taskmanager.memory.process.size: 6144m
+        state.backend.type: rocksdb
+        state.backend.incremental: true
+        execution.checkpointing.storage: filesystem
+        execution.checkpointing.dir: file:///opt/flink/checkpoints
+        execution.checkpointing.savepoint-dir: file:///opt/flink/savepoints
+    volumes:
+      - ./session-checkpoints:/opt/flink/checkpoints
+      - ./session-savepoints:/opt/flink/savepoints
+    networks:
+      - ibas-stream-network
+    restart: unless-stopped
+
+  submit-gl-slim:
+    image: gl-slim-project-jobmanager:latest
+    depends_on:
+      - jobmanager
+      - taskmanager
+    command:
+      - bash
+      - -c
+      - |
+        sleep 15
+        flink run -d \
+          -m jobmanager:8081 \
+          -c bd.gov.finance.cdc.GeneralLedgerSlimJob \
+          /opt/flink/usrlib/general-ledger-slim-job.jar \
+          --config /opt/flink/conf/application.properties
+    environment:
+      BOOTSTRAP_SERVERS: kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry-cdc:8081
+      SOURCE_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER
+      TARGET_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+      GROUP_ID: flink-general-ledger-slim
+      CHECKPOINT_DIR: file:///opt/flink/checkpoints/gl-slim
+      SAVEPOINT_DIR: file:///opt/flink/savepoints/gl-slim
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+    networks:
+      - ibas-stream-network
+    volumes:
+      - ./src/main/resources/application.properties:/opt/flink/conf/application.properties:ro
+    restart: "no"
+
+  submit-gl-coding-block-dim:
+    image: gl-slim-project-jobmanager:latest
+    depends_on:
+      - jobmanager
+      - taskmanager
+      - submit-gl-slim
+    command:
+      - bash
+      - -c
+      - |
+        sleep 20
+        flink run -d \
+          -m jobmanager:8081 \
+          -c bd.gov.finance.cdc.GlCodingBlockDimJoinJob \
+          /opt/flink/usrlib/general-ledger-slim-job.jar \
+          --config /opt/flink/conf/application.properties
+    environment:
+      BOOTSTRAP_SERVERS: kafka-cdc-1:9092,kafka-cdc-2:9092,kafka-cdc-3:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry-cdc:8081
+      GL_SLIM_TOPIC: c1.IBASCOA2.G_GENERAL_LEDGER.FLINK
+      CODING_BLOCK_DIM_TOPIC: c1.IBASCOA2.MV_CODING_BLOCK_DM
+      JOIN_TARGET_TOPIC: c1.IBASCOA2.MV_GL_CODING_BLOCK_DM
+      JOIN_GROUP_ID: flink-mv-gl-coding-block-dm
+      CHECKPOINT_DIR: file:///opt/flink/checkpoints/gl-coding-block-dim
+      SAVEPOINT_DIR: file:///opt/flink/savepoints/gl-coding-block-dim
+      PARALLELISM: 4
+      SINK_COMPRESSION_TYPE: lz4
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: jobmanager
+    networks:
+      - ibas-stream-network
+    volumes:
+      - ./src/main/resources/application.properties:/opt/flink/conf/application.properties:ro
+    restart: "no"
+
+networks:
+  ibas-stream-network:
+    external: true
