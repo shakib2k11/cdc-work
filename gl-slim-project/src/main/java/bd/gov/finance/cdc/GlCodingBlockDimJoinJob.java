@@ -70,7 +70,8 @@ public class GlCodingBlockDimJoinJob {
             {"name":"ECONOMIC_CODE","type":["null","string"],"default":null},
             {"name":"MOP_ID","type":["null","long"],"default":null},
             {"name":"MOP_CODE","type":["null","string"],"default":null},
-            {"name":"ECONOMIC_L1_CODE","type":["null","string"],"default":null}
+            {"name":"ECONOMIC_L1_CODE","type":["null","string"],"default":null},
+            {"name":"IS_PUBLIC_ACCOUNT_ECONOMIC","type":[{"type":"long","connect.default":0},"null"],"default":0}
           ]
         }
         """;
@@ -196,7 +197,8 @@ public class GlCodingBlockDimJoinJob {
             String economicCode,
             Long mopId,
             String mopCode,
-            String economicL1Code) implements Serializable {
+            String economicL1Code,
+            Long isPublicAccountEconomic) implements Serializable {
     }
 
     public record CodingBlockDimEvent(CodingBlockDim dim, boolean deleted) implements Serializable {
@@ -507,6 +509,7 @@ public class GlCodingBlockDimJoinJob {
             value.put("MOP_ID", dim.mopId());
             value.put("MOP_CODE", dim.mopCode());
             value.put("ECONOMIC_L1_CODE", dim.economicL1Code());
+            value.put("IS_PUBLIC_ACCOUNT_ECONOMIC", dim.isPublicAccountEconomic());
             return new ProducerRecord<>(topic, serializedKey, valueSerializer.serialize(topic, value));
         }
     }
@@ -541,7 +544,12 @@ public class GlCodingBlockDimJoinJob {
                 asString(row.get("ECONOMIC_CODE")),
                 asLong(row.get("MOP_ID")),
                 asString(row.get("MOP_CODE")),
-                asString(row.get("ECONOMIC_L1_CODE")));
+                asString(row.get("ECONOMIC_L1_CODE")),
+                defaultLong(fieldValue(row, "IS_PUBLIC_ACCOUNT_ECONOMIC"), 0L));
+    }
+
+    private static Object fieldValue(GenericRecord row, String fieldName) {
+        return row.getSchema().getField(fieldName) == null ? null : row.get(fieldName);
     }
 
     private static GenericRecord asRecord(Object value) {
@@ -556,6 +564,11 @@ public class GlCodingBlockDimJoinJob {
             return number.longValue();
         }
         return Long.valueOf(value.toString());
+    }
+
+    private static Long defaultLong(Object value, long fallback) {
+        Long parsed = asLong(value);
+        return parsed == null ? fallback : parsed;
     }
 
     private static String asString(Object value) {
